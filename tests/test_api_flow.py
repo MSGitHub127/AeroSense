@@ -198,3 +198,41 @@ def test_alembic_schema_upgrade_matches_orm_tables(tmp_path) -> None:
         assert {"family_profiles", "averted_actions", "alembic_version"}.issubset(tables)
     finally:
         conn.close()
+
+
+def test_bare_testclient_without_lifespan_initializes_db(tmp_path) -> None:
+    """Verify bare TestClient(app) works cleanly even when FastAPI lifespan context is omitted."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app import db as db_module
+    from app.main import app
+
+    fresh_db_path = tmp_path / "bare_client.db"
+    fresh_engine = create_engine(
+        f"sqlite:///{fresh_db_path}",
+        connect_args={"check_same_thread": False},
+    )
+    fresh_session_local = sessionmaker(bind=fresh_engine, autoflush=False, autocommit=False)
+
+    orig_engine = db_module.engine
+    orig_session_local = db_module.SessionLocal
+    orig_url = db_module.DATABASE_URL
+    db_module.engine = fresh_engine
+    db_module.SessionLocal = fresh_session_local
+    db_module.DATABASE_URL = f"sqlite:///{fresh_db_path}"
+
+    try:
+        bare_client = TestClient(app)
+        res = bare_client.post(
+            "/api/advisory",
+            json={"household_name": "Bare Client Household", "location_city": "Delhi"},
+        )
+        assert res.status_code == 200, res.text
+        profile_id = res.json()["profile_id"]
+        assert bare_client.get(f"/api/advisory/{profile_id}").status_code == 200
+    finally:
+        fresh_engine.dispose()
+        db_module.engine = orig_engine
+        db_module.SessionLocal = orig_session_local
+        db_module.DATABASE_URL = orig_url
