@@ -20,9 +20,8 @@ WORKDIR /app
 
 COPY --from=builder /root/.local /home/appuser/.local
 COPY --chown=appuser:appuser app/ ./app/
-COPY --chown=appuser:appuser frontend/ ./frontend/
-COPY --chown=appuser:appuser index.html ./index.html
-COPY --chown=appuser:appuser pyproject.toml .
+COPY --chown=appuser:appuser alembic/ ./alembic/
+COPY --chown=appuser:appuser alembic.ini pyproject.toml ./
 
 USER appuser
 

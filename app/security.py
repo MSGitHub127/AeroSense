@@ -5,7 +5,11 @@ import base64
 import hashlib
 import logging
 import re
+import threading
 import time
+import uuid
+from functools import lru_cache
+from typing import cast
 
 from cryptography.fernet import Fernet
 from jose import JWTError, jwt
@@ -78,7 +82,6 @@ def redact_pii(text: str) -> RedactionResult:
     total = 0
     sanitized = text
 
-    # Tag mapping for standard and domain test assertions
     tag_map = {
         "phone": "[PHONE_REDACTED]",
         "email": "[EMAIL_REDACTED]",
@@ -120,7 +123,7 @@ def sanitize_prompt_input(text: str) -> str:
         text: Raw prompt text.
 
     Returns:
-        Cleaned text with overrides stripped.
+        str: Cleaned text with overrides stripped.
     """
     sanitized = text
     for pattern in PROMPT_INJECTION_PATTERNS:
@@ -128,20 +131,15 @@ def sanitize_prompt_input(text: str) -> str:
     return sanitized
 
 
-_fernet_instance: Fernet | None = None
-
-
+@lru_cache(maxsize=1)
 def get_fernet() -> Fernet:
-    """Retrieve or initialize the Fernet cipher instance."""
-    global _fernet_instance
-    if _fernet_instance is None:
-        settings = get_settings()
-        key = settings.encryption_key
-        if not key:
-            derived = hashlib.sha256(settings.secret_key.encode()).digest()
-            key = base64.urlsafe_b64encode(derived).decode()
-        _fernet_instance = Fernet(key.encode() if isinstance(key, str) else key)
-    return _fernet_instance
+    """Retrieve or initialize the cached Fernet cipher instance."""
+    settings = get_settings()
+    key = settings.encryption_key
+    if not key:
+        derived = hashlib.sha256(settings.secret_key.encode("utf-8")).digest()
+        key = base64.urlsafe_b64encode(derived).decode("utf-8")
+    return Fernet(key.encode("utf-8"))
 
 
 def encrypt_data(plaintext: str) -> str:
@@ -151,7 +149,7 @@ def encrypt_data(plaintext: str) -> str:
         plaintext: Raw data string.
 
     Returns:
-        Base64-encoded encrypted ciphertext.
+        str: Base64-encoded encrypted ciphertext.
     """
     return get_fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
 
@@ -163,7 +161,7 @@ def decrypt_data(ciphertext: str) -> str:
         ciphertext: Encrypted Fernet string.
 
     Returns:
-        Decrypted plaintext string.
+        str: Decrypted plaintext string.
     """
     return get_fernet().decrypt(ciphertext.encode("utf-8")).decode("utf-8")
 
@@ -171,7 +169,6 @@ def decrypt_data(ciphertext: str) -> str:
 # Aliases for consistent domain terminology
 encrypt_pii = encrypt_data
 decrypt_pii = decrypt_data
-
 
 JWT_ALGORITHM = "HS256"
 
@@ -184,16 +181,16 @@ def create_session_token(session_id: str, expires_in_minutes: int = 1440) -> str
         expires_in_minutes: Token lifespan.
 
     Returns:
-        Encoded JWT token string.
+        str: Encoded JWT token string.
     """
     settings = get_settings()
-    expire_timestamp = time.time() + (expires_in_minutes * 60)
+    now = time.time()
     payload = {
         "sub": session_id,
-        "exp": int(expire_timestamp),
-        "iat": int(time.time()),
+        "exp": int(now + (expires_in_minutes * 60)),
+        "iat": int(now),
     }
-    return jwt.encode(payload, settings.secret_key, algorithm=JWT_ALGORITHM)
+    return cast(str, jwt.encode(payload, settings.secret_key, algorithm=JWT_ALGORITHM))
 
 
 def create_anonymous_session_token() -> str:
@@ -202,8 +199,6 @@ def create_anonymous_session_token() -> str:
     Returns:
         str: Encoded JWT string.
     """
-    import uuid
-
     return create_session_token(session_id=str(uuid.uuid4()))
 
 
@@ -214,7 +209,7 @@ def verify_session_token(token: str) -> str:
         token: JWT string.
 
     Returns:
-        The session identifier if valid.
+        str: The session identifier if valid.
 
     Raises:
         SecurityValidationError: If token is invalid or expired.
@@ -225,27 +220,40 @@ def verify_session_token(token: str) -> str:
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[JWT_ALGORITHM])
         sub = payload.get("sub")
-        if not sub:
+        if not isinstance(sub, str) or not sub:
             raise SecurityValidationError("Session token payload missing subject.")
         return sub
     except JWTError as exc:
-        raise SecurityValidationError(f"Invalid session token: {exc}") from exc
+        raise SecurityValidationError("Invalid or expired session token.") from exc
 
 
 class TokenBucketRateLimiter:
-    """Thread-safe Token Bucket rate limiter."""
+    """Thread-safe Token Bucket rate limiter with bounded stale-entry eviction."""
 
-    def __init__(self, rate: float = 50.0, capacity: float = 100.0) -> None:
+    def __init__(self, rate: float = 50.0, capacity: float = 100.0, max_clients: int = 10_000) -> None:
         """Initialize the token bucket.
 
         Args:
             rate: Replenishment tokens per second.
             capacity: Maximum token burst capacity.
+            max_clients: Maximum tracked client entries before stale eviction.
         """
         self.rate = rate
         self.capacity = capacity
+        self.max_clients = max_clients
         self.tokens: dict[str, float] = {}
         self.last_update: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def _evict_stale_if_needed(self, now: float) -> None:
+        """Remove inactive client buckets when map grows beyond configured cap."""
+        if len(self.last_update) < self.max_clients:
+            return
+        cutoff = now - 600.0
+        stale = [cid for cid, ts in self.last_update.items() if ts < cutoff]
+        for cid in stale:
+            self.last_update.pop(cid, None)
+            self.tokens.pop(cid, None)
 
     def consume(self, client_id: str, cost: float = 1.0) -> bool:
         """Attempt to consume tokens for the specified client.
@@ -257,17 +265,19 @@ class TokenBucketRateLimiter:
         Returns:
             bool: True if allowed, False if rate limited.
         """
-        now = time.time()
-        last = self.last_update.get(client_id, now)
-        current = self.tokens.get(client_id, self.capacity)
+        with self._lock:
+            now = time.time()
+            self._evict_stale_if_needed(now)
 
-        # Replenish tokens based on elapsed time
-        current = min(self.capacity, current + (now - last) * self.rate)
-        self.last_update[client_id] = now
+            last = self.last_update.get(client_id, now)
+            current = self.tokens.get(client_id, self.capacity)
 
-        if current >= cost:
-            self.tokens[client_id] = current - cost
-            return True
+            current = min(self.capacity, current + (now - last) * self.rate)
+            self.last_update[client_id] = now
 
-        self.tokens[client_id] = current
-        return False
+            if current >= cost:
+                self.tokens[client_id] = current - cost
+                return True
+
+            self.tokens[client_id] = current
+            return False

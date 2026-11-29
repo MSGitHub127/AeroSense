@@ -90,7 +90,7 @@
 | **4. Domain Intelligence Engines** | [`app/air_quality/`](app/air_quality/) | Modular sub-factories modeling diurnal inversion curves, DIY IAQ hacks, substitutions | Low cyclomatic complexity (<10); calculates personal PM2.5 lung dose and CO2 savings |
 | **5. Hybrid Intelligence & Vision** | [`app/llm/`](app/llm/) | Google Gemini 2.5 Flash OR Deterministic MockProvider | Grounded conversational Q&A and multimodal image smog/filter inspection; 100% offline-evaluable |
 | **6. Relational Persistence & Migrations** | [`app/db.py`](app/db.py) & [`alembic/`](alembic/) | SQLite / PostgreSQL ORM models with Alembic schema migration version control | Reproducible schema evolution; transactional atomicity with SQLAlchemy 2.0 |
-| **5. Actionable Deliverables** | [`app/air_quality/dossier_compiler.py`](app/air_quality/dossier_compiler.py), [`frontend/`](frontend/) | Synthesizes routines, hacks, dosimetry metrics, and action plan | Downloadable Markdown action plan, WCAG 2.1 AAA web UI, and Web Speech voice narration |
+| **5. Actionable Deliverables** | [`app/air_quality/dossier_compiler.py`](app/air_quality/dossier_compiler.py), [`app/static/`](app/static/) | Synthesizes routines, hacks, dosimetry metrics, and action plan | Downloadable Markdown action plan, WCAG 2.1 AAA web UI, and Web Speech voice narration |
 
 ---
 
@@ -195,22 +195,26 @@ Open your browser to:
 # Run Ruff linting check (0 errors, 100% compliant)
 ruff check .
 
-# Execute Pytest test suite across all 36 test modules
-pytest -v
+# Run strict Mypy type checks across application modules
+mypy app
+
+# Execute Pytest test suite with enforced >=90% coverage gate
+pytest -v --cov=app --cov-report=term-missing --cov-fail-under=90
 
 # Run Alembic database schema migrations
 alembic upgrade head
 ```
 
-### Enterprise Code Quality & Clean Architecture Standards
+### Enterprise Code Quality, Security & Clean Architecture Standards
 
-AeroSense adheres to strict production-grade software engineering patterns designed for maintainability, modularity, and testability:
+AeroSense adheres to strict production-grade software engineering patterns designed for maintainability, security, and accessibility:
 
-- **3-Tier Clean Layering (`Routers` $\to$ `Services` $\to$ `Engines` $\to$ `Data Models`)**: Complete separation of concerns. Routers in `app/routers/` handle pure HTTP parsing and status codes; business logic, cryptographic coordination, and database transactions are encapsulated within dedicated service classes in `app/services/`.
-- **Database Schema Migration Tooling (Alembic)**: Fully configured Alembic migration environment (`alembic.ini`, `alembic/env.py`, `alembic/versions/`) ensuring reproducible, version-controlled schema upgrades.
-- **100% Typed API Contracts (Zero Bare Dicts)**: Every request and response conforms to strict Pydantic v2 schemas (`ProfileSummaryResponse`, `FullAirQualityAdvisoryResponse`) with descriptive field metadata, generating 100% typed OpenAPI 3.1 specifications.
-- **Low Cyclomatic Complexity (<10)**: Monolithic routines are decomposed into focused sub-factories adhering to the Single Responsibility Principle (SRP) for maximum readability and test isolation.
-- **Automated Repository Hygiene**: Enforced with `.pre-commit-config.yaml` (Ruff, YAML validation, whitespace trimming) and `[tool.mypy]` static type checking.
+- **3-Tier Clean Layering (`Routers` $\to$ `Services` $\to$ `Engines` $\to$ `Data Models`)**: Complete separation of concerns. Routers in `app/routers/` handle pure HTTP parsing and status codes; business logic, cryptographic coordination, session ownership checks (Anti-IDOR), and database transactions are encapsulated within dedicated service classes in `app/services/`.
+- **SQLAlchemy 2.0 Typed ORM & Alembic Migrations**: Fully typed `Mapped[...]` / `mapped_column(...)` models paired with verified Alembic migrations (`alembic.ini`, `alembic/env.py`, `alembic/versions/`).
+- **100% Strict Typing (`mypy` + Pydantic v2)**: Verified via `mypy app` (`disallow_untyped_defs = true`) with typed Pydantic OpenAPI 3.1 contracts (`ProfileSummaryResponse`, `FullAirQualityAdvisoryResponse`).
+- **Defense-in-Depth Hardening**: Strict zero-`unsafe-inline` Content-Security-Policy on app routes, non-wildcard credential CORS enforcement, binary magic-byte upload verification, thread-safe bounded token-bucket rate limiting, and DOM-XSS-free `createElement` + `textContent` rendering in [`app/static/`](app/static/).
+- **Modular Sub-Factories & Zero DRY Duplication**: Single canonical static surface (`app/static/`) and decomposed domain builders keeping complexity low.
+- **Automated Repository Hygiene**: Enforced via GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and [`.pre-commit-config.yaml`](.pre-commit-config.yaml).
 
 
 ---

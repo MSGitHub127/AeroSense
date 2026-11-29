@@ -29,9 +29,48 @@ def test_mock_provider_keyword_matching():
     assert "burner" in res_cook.lower() or "induction" in res_cook.lower()
 
 
-def test_mock_provider_image_analysis():
+def test_mock_provider_image_analysis() -> None:
     """Verify deterministic image report."""
     provider = MockProvider()
     report = provider.analyze_smog_image(b"fake_bytes_123", "image/jpeg", "Check smog")
     assert "Moderate-to-Heavy Atmospheric Haze" in report
     assert "PM2.5" in report
+
+
+def test_gemini_provider_with_stubbed_client(monkeypatch) -> None:
+    """Verify GeminiProvider call flow and upstream error sanitization without network access."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    from app.exceptions import RecommendationGenerationError
+    from app.llm.gemini_provider import GeminiProvider
+
+    class _FakeModels:
+        def generate_content(self, **kwargs):
+            return SimpleNamespace(text="Wear an N95 outdoors and keep bedrooms filtered.")
+
+    class _FakeClient:
+        def __init__(self, api_key: str) -> None:
+            self.api_key = api_key
+            self.models = _FakeModels()
+
+    import google.genai as real_genai
+
+    monkeypatch.setattr(real_genai, "Client", _FakeClient)
+    provider = GeminiProvider(api_key="test-key", model="gemini-2.5-flash")
+
+    answer = provider.generate_air_consultation("What mask?", "Delhi family")
+    assert "N95" in answer
+
+    vision_report = provider.analyze_smog_image(b"\x89PNG\r\n\x1a\n", "image/png", "Inspect haze")
+    assert "N95" in vision_report
+
+    # Upstream SDK failure must not leak raw internal error text
+    def _boom(**kwargs):
+        raise RuntimeError("INTERNAL_API_SECRET_TOKEN_LEAK")
+
+    monkeypatch.setattr(provider.client.models, "generate_content", _boom)
+    with pytest.raises(RecommendationGenerationError) as exc_info:
+        provider.generate_air_consultation("Q?", "ctx")
+    assert "INTERNAL_API_SECRET_TOKEN_LEAK" not in exc_info.value.message

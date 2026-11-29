@@ -39,18 +39,20 @@ def create_advisory(
 @router.get("/{profile_id}", response_model=FullAirQualityAdvisoryResponse, summary="Retrieve previously generated air advisory")
 def get_advisory(
     profile_id: str,
+    session_id: Annotated[str, Depends(get_current_session_id)],
     db: Annotated[Session, Depends(get_db_session)],
 ) -> FullAirQualityAdvisoryResponse:
-    """Fetch stored family advisory and decrypt cached plan details.
+    """Fetch stored family advisory owned by the active session and decrypt cached plan details.
 
     Args:
         profile_id: Advisory profile UUID.
+        session_id: Validated session UUID.
         db: Database session.
 
     Returns:
         FullAirQualityAdvisoryResponse: Reconstructed advisory.
     """
-    return AdvisoryService.get_advisory_by_id(profile_id, db)
+    return AdvisoryService.get_advisory_by_id(profile_id, session_id, db)
 
 
 @router.get("", response_model=list[ProfileSummaryResponse], summary="List stored profiles for the active session")

@@ -16,7 +16,11 @@ from app.air_quality.profile_engine import (
     get_vulnerability_guidelines,
 )
 from app.air_quality.routine_engine import generate_daily_routines
-from app.exceptions import ProfileNotFoundError, SecurityValidationError
+from app.exceptions import (
+    ProfileAccessDeniedError,
+    ProfileNotFoundError,
+    SecurityValidationError,
+)
 from app.models import (
     AlternativesResponse,
     AvertedActionRecord,
@@ -43,11 +47,14 @@ class AdvisoryService:
         """Validate against prompt injection and redact inadvertent PII."""
         combined_text = f"{payload.household_name} {payload.location_city} {' '.join(payload.vulnerable_members)}"
         if detect_prompt_injection(combined_text):
-            raise SecurityValidationError("Security violation: Inbound profile contains forbidden prompt injection patterns.")
+            raise SecurityValidationError(
+                "Security violation: Inbound profile contains forbidden prompt injection patterns.",
+                status_code=400,
+            )
 
-        clean_household = redact_pii(payload.household_name)
-        clean_city = redact_pii(payload.location_city)
-        clean_members = [redact_pii(m) for m in payload.vulnerable_members]
+        clean_household = redact_pii(payload.household_name).sanitized_text
+        clean_city = redact_pii(payload.location_city).sanitized_text
+        clean_members = [redact_pii(m).sanitized_text for m in payload.vulnerable_members]
         return clean_household, clean_city, clean_members
 
     @classmethod
@@ -204,23 +211,50 @@ class AdvisoryService:
         )
 
     @staticmethod
-    def get_advisory_by_id(profile_id: str, db: Session) -> FullAirQualityAdvisoryResponse:
+    def get_owned_profile_record(
+        profile_id: str,
+        session_id: str,
+        db: Session,
+    ) -> FamilyProfileRecord:
+        """Look up a family profile and verify session ownership to prevent IDOR.
+
+        Args:
+            profile_id: Advisory profile UUID.
+            session_id: Authenticated caller session ID.
+            db: Database session.
+
+        Returns:
+            FamilyProfileRecord: Verified ORM record.
+
+        Raises:
+            ProfileNotFoundError: If profile does not exist.
+            ProfileAccessDeniedError: If profile belongs to a different session.
+        """
+        record = db.query(FamilyProfileRecord).filter(FamilyProfileRecord.id == profile_id).first()
+        if not record:
+            raise ProfileNotFoundError(profile_id)
+        if record.session_id != session_id:
+            raise ProfileAccessDeniedError()
+        return record
+
+    @classmethod
+    def get_advisory_by_id(
+        cls,
+        profile_id: str,
+        session_id: str,
+        db: Session,
+    ) -> FullAirQualityAdvisoryResponse:
         """Fetch stored family advisory and decrypt cached plan details.
 
         Args:
             profile_id: Advisory profile UUID.
+            session_id: Active caller session ID.
             db: Database session.
 
         Returns:
             FullAirQualityAdvisoryResponse: Reconstructed advisory.
-
-        Raises:
-            ProfileNotFoundError: If profile ID is not found.
         """
-        record = db.query(FamilyProfileRecord).filter(FamilyProfileRecord.id == profile_id).first()
-        if not record:
-            raise ProfileNotFoundError(f"Profile '{profile_id}' not found.")
-
+        record = cls.get_owned_profile_record(profile_id, session_id, db)
         decrypted_str = decrypt_pii(record.encrypted_details)
         details = json.loads(decrypted_str)
 

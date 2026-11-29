@@ -61,7 +61,20 @@ def test_get_vulnerability_guidelines_content():
     assert len(guidelines) >= 4
 
     joined = " ".join(guidelines).lower()
+    assert "emergency" in joined or "critical" in joined
     assert "infant" in joined or "child" in joined
     assert "asthma" in joined or "inhaler" in joined
     assert "elderly" in joined or "blood pressure" in joined
     assert "pet" in joined or "paw" in joined
+
+    low_profile = FamilyProfileRequest(
+        household_name="Das",
+        location_city="London",
+        home_type=HomeType.APARTMENT,
+        cooking_fuel=CookingFuel.INDUCTION,
+        commute_mode=CommuteMode.PUBLIC_TRANSIT,
+        has_hepa_purifier=True,
+        vulnerable_members=[],
+    )
+    low_guidelines = get_vulnerability_guidelines(low_profile, VulnerabilityTier.LOW)
+    assert any("general household" in g.lower() for g in low_guidelines)

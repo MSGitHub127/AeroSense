@@ -5,10 +5,23 @@ import json
 
 from sqlalchemy.orm import Session
 
-from app.exceptions import ProfileNotFoundError, SecurityValidationError
+from app.exceptions import InvalidMediaUploadError, SecurityValidationError
 from app.llm.provider import LLMProvider
-from app.models import FamilyProfileRecord
 from app.security import decrypt_pii, detect_prompt_injection, redact_pii
+from app.services.advisory_service import AdvisoryService
+
+_ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+def _has_valid_image_signature(image_bytes: bytes, content_type: str) -> bool:
+    """Verify binary magic-byte header matches declared image MIME type."""
+    if content_type == "image/png":
+        return image_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/jpeg":
+        return image_bytes.startswith(b"\xff\xd8\xff")
+    if content_type == "image/webp":
+        return len(image_bytes) >= 12 and image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP"
+    return False
 
 
 class ConsultationService:
@@ -17,14 +30,16 @@ class ConsultationService:
     @staticmethod
     def answer_consultation_question(
         profile_id: str,
+        session_id: str,
         question: str,
         db: Session,
         llm: LLMProvider,
     ) -> tuple[str, str]:
-        """Validate inquiry, fetch profile grounding context, and generate AI response.
+        """Validate inquiry, verify session ownership, fetch grounding context, and generate AI response.
 
         Args:
             profile_id: UUID of family profile.
+            session_id: Active caller session ID.
             question: Inbound user question.
             db: Database session.
             llm: LLM provider instance.
@@ -34,16 +49,15 @@ class ConsultationService:
 
         Raises:
             SecurityValidationError: If prompt injection patterns are identified.
-            ProfileNotFoundError: If target profile does not exist.
         """
         if detect_prompt_injection(question):
-            raise SecurityValidationError("Security violation: Inbound inquiry contains forbidden prompt injection patterns.")
+            raise SecurityValidationError(
+                "Security violation: Inbound inquiry contains forbidden prompt injection patterns.",
+                status_code=400,
+            )
 
         clean_question = redact_pii(question)
-
-        record = db.query(FamilyProfileRecord).filter(FamilyProfileRecord.id == profile_id).first()
-        if not record:
-            raise ProfileNotFoundError(f"Profile '{profile_id}' not found.")
+        record = AdvisoryService.get_owned_profile_record(profile_id, session_id, db)
 
         decrypted_str = decrypt_pii(record.encrypted_details)
         details = json.loads(decrypted_str)
@@ -65,22 +79,22 @@ class ConsultationService:
         return clean_question, answer
 
     @staticmethod
-    def get_export_dossier_markdown(profile_id: str, db: Session) -> tuple[str, str]:
-        """Fetch saved Markdown air dossier for download.
+    def get_export_dossier_markdown(
+        profile_id: str,
+        session_id: str,
+        db: Session,
+    ) -> tuple[str, str]:
+        """Fetch saved Markdown air dossier for download after verifying session ownership.
 
         Args:
             profile_id: UUID of family profile.
+            session_id: Active caller session ID.
             db: Database session.
 
         Returns:
             tuple[str, str]: (filename, markdown_content).
-
-        Raises:
-            ProfileNotFoundError: If target profile does not exist.
         """
-        record = db.query(FamilyProfileRecord).filter(FamilyProfileRecord.id == profile_id).first()
-        if not record:
-            raise ProfileNotFoundError(f"Profile '{profile_id}' not found.")
+        record = AdvisoryService.get_owned_profile_record(profile_id, session_id, db)
 
         decrypted_str = decrypt_pii(record.encrypted_details)
         details = json.loads(decrypted_str)
@@ -97,7 +111,7 @@ class ConsultationService:
         prompt: str | None,
         llm: LLMProvider,
     ) -> str:
-        """Process image upload and run multimodal smog/filter visual analysis.
+        """Validate image MIME & magic bytes, then run multimodal smog/filter visual analysis.
 
         Args:
             image_bytes: Binary image data.
@@ -108,7 +122,19 @@ class ConsultationService:
 
         Returns:
             str: Grounded visual inspection analysis.
+
+        Raises:
+            InvalidMediaUploadError: If MIME type or binary header signature is invalid.
         """
+        if content_type not in _ALLOWED_MIME_TYPES:
+            raise InvalidMediaUploadError(
+                f"Unsupported image type '{content_type}'. Must be JPEG, PNG, or WebP."
+            )
+        if not image_bytes or not _has_valid_image_signature(image_bytes, content_type):
+            raise InvalidMediaUploadError(
+                f"Uploaded file '{filename}' does not match a valid {content_type} binary signature."
+            )
+
         user_prompt = prompt or "Analyze this image for urban smog severity, atmospheric visibility, or air filter status."
         return llm.analyze_smog_image(
             image_bytes=image_bytes,

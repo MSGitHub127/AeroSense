@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
-from sqlalchemy import Column, DateTime, Float, ForeignKey, Integer, String, Text
-from sqlalchemy.orm import relationship
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 
@@ -58,16 +58,18 @@ class FamilyProfileRecord(Base):
 
     __tablename__ = "family_profiles"
 
-    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    session_id = Column(String(64), nullable=False, index=True)
-    household_name = Column(String(120), nullable=False)
-    location_city = Column(String(120), nullable=False, index=True)
-    home_type = Column(String(50), nullable=False, default="apartment")
-    estimated_baseline_aqi = Column(Integer, nullable=False, default=180)
-    encrypted_details = Column(Text, nullable=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(UTC), nullable=False)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    household_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    location_city: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    home_type: Mapped[str] = mapped_column(String(50), nullable=False, default="apartment")
+    estimated_baseline_aqi: Mapped[int] = mapped_column(Integer, nullable=False, default=180)
+    encrypted_details: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC), nullable=False)
 
-    actions = relationship("AvertedActionRecord", back_populates="profile", cascade="all, delete-orphan")
+    actions: Mapped[list[AvertedActionRecord]] = relationship(
+        "AvertedActionRecord", back_populates="profile", cascade="all, delete-orphan"
+    )
 
 
 class AvertedActionRecord(Base):
@@ -75,14 +77,16 @@ class AvertedActionRecord(Base):
 
     __tablename__ = "averted_actions"
 
-    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    profile_id = Column(String(36), ForeignKey("family_profiles.id"), nullable=False, index=True)
-    action_type = Column(String(80), nullable=False)
-    pm25_avoided_ug = Column(Float, nullable=False, default=0.0)
-    co2_saved_kg = Column(Float, nullable=False, default=0.0)
-    created_at = Column(DateTime, default=lambda: datetime.now(UTC), nullable=False)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    profile_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("family_profiles.id"), nullable=False, index=True
+    )
+    action_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    pm25_avoided_ug: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    co2_saved_kg: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC), nullable=False)
 
-    profile = relationship("FamilyProfileRecord", back_populates="actions")
+    profile: Mapped[FamilyProfileRecord] = relationship("FamilyProfileRecord", back_populates="actions")
 
 
 # --- Pydantic Schemas ---

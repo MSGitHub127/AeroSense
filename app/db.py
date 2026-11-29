@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from typing import Any
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -15,8 +16,8 @@ logger = logging.getLogger("aerosense.db")
 settings = get_settings()
 DATABASE_URL = settings.database_url
 
-_connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
-_engine_kwargs: dict = {"connect_args": _connect_args}
+_connect_args: dict[str, bool] = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+_engine_kwargs: dict[str, Any] = {"connect_args": _connect_args}
 
 if DATABASE_URL == "sqlite:///:memory:":
     _engine_kwargs["poolclass"] = StaticPool

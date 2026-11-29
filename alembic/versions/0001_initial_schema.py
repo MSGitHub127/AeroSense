@@ -18,7 +18,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Create family_profiles and averted_actions tables."""
+    """Create family_profiles and averted_actions tables matching SQLAlchemy ORM models."""
     op.create_table(
         "family_profiles",
         sa.Column("id", sa.String(length=36), nullable=False),
@@ -28,7 +28,7 @@ def upgrade() -> None:
         sa.Column("home_type", sa.String(length=50), nullable=False, server_default="apartment"),
         sa.Column("estimated_baseline_aqi", sa.Integer(), nullable=False, server_default="180"),
         sa.Column("encrypted_details", sa.Text(), nullable=False),
-        sa.Column("created_at", sa.DateTime(), nullable=True),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index("ix_family_profiles_session_id", "family_profiles", ["session_id"])
@@ -36,12 +36,12 @@ def upgrade() -> None:
 
     op.create_table(
         "averted_actions",
-        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("id", sa.String(length=36), nullable=False),
         sa.Column("profile_id", sa.String(length=36), nullable=False),
         sa.Column("action_type", sa.String(length=80), nullable=False),
         sa.Column("pm25_avoided_ug", sa.Float(), nullable=False, server_default="0.0"),
         sa.Column("co2_saved_kg", sa.Float(), nullable=False, server_default="0.0"),
-        sa.Column("created_at", sa.DateTime(), nullable=True),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.ForeignKeyConstraint(["profile_id"], ["family_profiles.id"]),
         sa.PrimaryKeyConstraint("id"),
     )

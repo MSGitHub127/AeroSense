@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, Upl
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.deps import get_db_session, get_llm
+from app.deps import get_current_session_id, get_db_session, get_llm
 from app.llm.provider import LLMProvider
 from app.services.consultation_service import ConsultationService
 
@@ -44,6 +44,7 @@ class VisionInspectionResponse(BaseModel):
 def ask_air_consultation(
     profile_id: str,
     payload: AirConsultationRequest,
+    session_id: Annotated[str, Depends(get_current_session_id)],
     db: Annotated[Session, Depends(get_db_session)],
     llm: Annotated[LLMProvider, Depends(get_llm)],
 ) -> AirConsultationResponse:
@@ -52,6 +53,7 @@ def ask_air_consultation(
     Args:
         profile_id: Target profile UUID.
         payload: Inbound question.
+        session_id: Validated session UUID.
         db: Database session.
         llm: LLM provider instance.
 
@@ -60,6 +62,7 @@ def ask_air_consultation(
     """
     clean_question, answer = ConsultationService.answer_consultation_question(
         profile_id=profile_id,
+        session_id=session_id,
         question=payload.question,
         db=db,
         llm=llm,
@@ -76,18 +79,20 @@ def ask_air_consultation(
 @router.get("/advisory/{profile_id}/export", summary="Export complete Family Air Action Plan as Markdown (alias)")
 def export_dossier(
     profile_id: str,
+    session_id: Annotated[str, Depends(get_current_session_id)],
     db: Annotated[Session, Depends(get_db_session)],
 ) -> Response:
     """Download the customized Family Air Quality Action Plan as a Markdown dossier.
 
     Args:
         profile_id: Target profile UUID.
+        session_id: Validated session UUID.
         db: Database session.
 
     Returns:
         Response: Markdown file stream with download headers.
     """
-    filename, action_plan_md = ConsultationService.get_export_dossier_markdown(profile_id, db)
+    filename, action_plan_md = ConsultationService.get_export_dossier_markdown(profile_id, session_id, db)
 
     return Response(
         content=action_plan_md,
@@ -99,29 +104,23 @@ def export_dossier(
 @router.post("/vision/inspect", response_model=VisionInspectionResponse, summary="Analyze smog severity or filter condition via image")
 async def inspect_smog_image(
     file: Annotated[UploadFile, File(description="Smog landscape or filter image")],
+    llm: Annotated[LLMProvider, Depends(get_llm)],
     prompt: Annotated[str | None, Form(description="Optional custom query for visual analysis")] = None,
-    llm: Annotated[LLMProvider, Depends(get_llm)] = None,
 ) -> VisionInspectionResponse:
     """Inspect an image using multimodal vision to evaluate outdoor haze or indoor air purifier filter condition.
 
     Args:
         file: Uploaded image file (JPEG, PNG, WebP).
-        prompt: Optional query.
         llm: LLM provider with multimodal vision capability.
+        prompt: Optional query.
 
     Returns:
         VisionInspectionResponse: Grounded visual evaluation.
 
     Raises:
-        HTTPException: If file format or size is invalid.
+        HTTPException: If file size exceeds limit or MIME type is missing.
     """
-    allowed_types = {"image/jpeg", "image/png", "image/webp"}
-    if file.content_type not in allowed_types:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Unsupported image type '{file.content_type}'. Must be JPEG, PNG, or WebP.",
-        )
-
+    content_type = file.content_type or ""
     image_bytes = await file.read()
     if len(image_bytes) > 5 * 1024 * 1024:
         raise HTTPException(
@@ -132,7 +131,7 @@ async def inspect_smog_image(
     analysis = ConsultationService.analyze_image_stream(
         image_bytes=image_bytes,
         filename=file.filename or "image.jpg",
-        content_type=file.content_type,
+        content_type=content_type,
         prompt=prompt,
         llm=llm,
     )

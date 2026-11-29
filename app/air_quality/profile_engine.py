@@ -25,6 +25,49 @@ _REGIONAL_WINTER_AQI_DEFAULTS: dict[str, int] = {
     "kolkata": 260,
 }
 
+_GROUP_DIRECTIVES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("infant", "child", "baby"),
+        (
+            "Infant / Child Respiratory Defense: Maintain HEPA filtration at 2-3 feet elevation "
+            "(infant breathing height), avoid stroller walks near roads as tailpipe exhaust concentrates below 3 feet, "
+            "and hydrate children frequently to assist tracheobronchial mucociliary clearance."
+        ),
+    ),
+    (
+        ("asthma", "respiratory", "copd"),
+        (
+            "Asthma & Pulmonary Protocol: Verify daily rescue inhaler availability, check Peak Expiratory Flow (PEF) "
+            "each morning before venturing outdoors, and never engage in unmasked exterior transitions when AQI exceeds 150."
+        ),
+    ),
+    (
+        ("elder", "senior"),
+        (
+            "Elderly Cardiovascular & Lung Shield: Monitor resting blood pressure during smog spikes, ensure warm indoor "
+            "temperatures (>20°C / 68°F) to avoid cold-induced pulmonary vasoconstriction, and use N95 respirators for all medical commutes."
+        ),
+    ),
+    (
+        ("pet", "dog", "cat"),
+        (
+            "Pet Protection Protocol: Limit canine walks to quick 10-minute elimination trips during midday hours (13:00 - 14:30), "
+            "wipe paws and fur with a damp cloth upon re-entering to prevent tracking carcinogenic soot indoors, and keep pet beds away from drafty exterior doors."
+        ),
+    ),
+)
+
+_TIER_ESCALATION_DIRECTIVES: dict[VulnerabilityTier, str] = {
+    VulnerabilityTier.CRITICAL: (
+        "Critical Smog Emergency Protocol: Suspend all non-essential outdoor exposure, seal perimeter doors with damp towels "
+        "during nocturnal inversions, and maintain continuous high-CADR bedroom filtration."
+    ),
+    VulnerabilityTier.HIGH: (
+        "High-Sensitivity Advisory Protocol: Require fitted N95/KF94 respirators for every outdoor trip exceeding 10 minutes "
+        "and run indoor HEPA or Corsi-Rosenthal filtration during morning and evening peaks."
+    ),
+}
+
 
 def estimate_city_baseline_aqi(city: str, provided_aqi: int | None = None) -> int:
     """Determine representative baseline AQI using city heuristics or provided telemetry.
@@ -44,7 +87,6 @@ def estimate_city_baseline_aqi(city: str, provided_aqi: int | None = None) -> in
         if known_city in clean_city:
             return default_aqi
 
-    # Default moderate-to-severe urban winter baseline
     return 185
 
 
@@ -83,7 +125,7 @@ def get_vulnerability_guidelines(
     profile: FamilyProfileRequest,
     tier: VulnerabilityTier,
 ) -> list[str]:
-    """Generate specialized clinical and physical protective directives tailored to vulnerable members.
+    """Generate specialized clinical and physical protective directives tailored to vulnerable members and risk tier.
 
     Args:
         profile: Household profile payload.
@@ -93,34 +135,15 @@ def get_vulnerability_guidelines(
         list[str]: Actionable safety directives for vulnerable household members.
     """
     guidelines: list[str] = []
+    if tier in _TIER_ESCALATION_DIRECTIVES:
+        guidelines.append(_TIER_ESCALATION_DIRECTIVES[tier])
+
     normalized = [m.lower().strip() for m in profile.vulnerable_members]
+    for keywords, directive in _GROUP_DIRECTIVES:
+        if any(any(kw in member for kw in keywords) for member in normalized):
+            guidelines.append(directive)
 
-    if any("infant" in m or "child" in m or "baby" in m for m in normalized):
-        guidelines.append(
-            "Infant / Child Respiratory Defense: Maintain HEPA filtration at 2-3 feet elevation "
-            "(infant breathing height), avoid stroller walks near roads as tailpipe exhaust concentrates below 3 feet, "
-            "and hydrate children frequently to assist tracheobronchial mucociliary clearance."
-        )
-
-    if any("asthma" in m or "respiratory" in m or "copd" in m for m in normalized):
-        guidelines.append(
-            "Asthma & Pulmonary Protocol: Verify daily rescue inhaler availability, check Peak Expiratory Flow (PEF) "
-            "each morning before venturing outdoors, and never engage in unmasked exterior transitions when AQI exceeds 150."
-        )
-
-    if any("elder" in m or "senior" in m for m in normalized):
-        guidelines.append(
-            "Elderly Cardiovascular & Lung Shield: Monitor resting blood pressure during smog spikes, ensure warm indoor "
-            "temperatures (>20°C / 68°F) to avoid cold-induced pulmonary vasoconstriction, and use N95 respirators for all medical commutes."
-        )
-
-    if any("pet" in m or "dog" in m or "cat" in m for m in normalized):
-        guidelines.append(
-            "Pet Protection Protocol: Limit canine walks to quick 10-minute elimination trips during midday hours (13:00 - 14:30), "
-            "wipe paws and fur with a damp cloth upon re-entering to prevent tracking carcinogenic soot indoors, and keep pet beds away from drafty exterior doors."
-        )
-
-    if not guidelines:
+    if len(guidelines) == 0:
         guidelines.append(
             "General Household Defense: Maintain high-efficiency air cleaning during sleeping hours and replace furnace/HVAC filters with MERV-13 rated media."
         )

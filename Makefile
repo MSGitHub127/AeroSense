@@ -17,9 +17,10 @@ install:
 
 lint:
 	ruff check .
+	mypy app
 
 test:
-	pytest -v --cov=app --cov-report=term-missing tests/
+	pytest -v --cov=app --cov-report=term-missing --cov-fail-under=90 tests/
 
 run:
 	uvicorn app.main:app --reload --port 8000

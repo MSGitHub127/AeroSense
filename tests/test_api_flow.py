@@ -59,6 +59,12 @@ def test_create_and_fetch_advisory_flow(client: TestClient):
     assert fetched["profile_id"] == profile_id
     assert fetched["location_city"] == "Kolkata"
 
+    # 2b. List typed session profiles
+    list_res = client.get("/api/advisory")
+    assert list_res.status_code == 200
+    summaries = list_res.json()
+    assert any(item["id"] == profile_id for item in summaries)
+
     # 3. Export Markdown dossier
     dossier_res = client.get(f"/api/advisory/{profile_id}/dossier")
     assert dossier_res.status_code == 200
@@ -139,3 +145,56 @@ def test_vision_inspection_endpoint(client: TestClient):
     assert res.status_code == 200
     body = res.json()
     assert "AeroSense Vision" in body["analysis"]
+
+
+def test_web_index_and_static_assets_served(client: TestClient) -> None:
+    """Verify canonical web UI and static CSS/JS assets are served directly."""
+    index_res = client.get("/")
+    assert index_res.status_code == 200
+    assert "AeroSense" in index_res.text
+
+    css_res = client.get("/static/styles.css")
+    assert css_res.status_code == 200
+    assert "--bg-primary" in css_res.text
+
+    js_res = client.get("/static/app.js")
+    assert js_res.status_code == 200
+    assert "renderAdvisoryResults" in js_res.text
+
+
+def test_alembic_schema_upgrade_matches_orm_tables(tmp_path) -> None:
+    """Verify Alembic initial migration cleanly provisions family_profiles and averted_actions."""
+    import sqlite3
+    from pathlib import Path
+
+    from alembic.config import Config
+
+    from alembic import command
+
+    db_file = tmp_path / "alembic_verify.db"
+    cfg = Config(str(Path(__file__).resolve().parent.parent / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_file}")
+    cfg.set_main_option("script_location", str(Path(__file__).resolve().parent.parent / "alembic"))
+
+    import os
+
+    prev_url = os.environ.get("AEROSENSE_DATABASE_URL")
+    os.environ["AEROSENSE_DATABASE_URL"] = f"sqlite:///{db_file}"
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    try:
+        command.upgrade(cfg, "head")
+    finally:
+        if prev_url is not None:
+            os.environ["AEROSENSE_DATABASE_URL"] = prev_url
+        else:
+            os.environ.pop("AEROSENSE_DATABASE_URL", None)
+        get_settings.cache_clear()
+
+    conn = sqlite3.connect(db_file)
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        assert {"family_profiles", "averted_actions", "alembic_version"}.issubset(tables)
+    finally:
+        conn.close()

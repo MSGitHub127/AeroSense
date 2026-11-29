@@ -19,6 +19,13 @@ class ProfileNotFoundError(AeroSenseBaseException):
         self.profile_id = profile_id
 
 
+class ProfileAccessDeniedError(AeroSenseBaseException):
+    """Raised when a session attempts to access a profile owned by another session."""
+
+    def __init__(self, message: str = "Access denied: profile belongs to a different session.") -> None:
+        super().__init__(message, status_code=403)
+
+
 class AQICalculationError(AeroSenseBaseException):
     """Raised when air quality index or particulate parameters violate physical limits."""
 
@@ -34,7 +41,14 @@ class RecommendationGenerationError(AeroSenseBaseException):
 
 
 class SecurityValidationError(AeroSenseBaseException):
-    """Raised when token or encryption verification fails."""
+    """Raised when token, encryption, or input security verification fails."""
 
-    def __init__(self, message: str = "Cryptographic security verification failed.") -> None:
-        super().__init__(message, status_code=401)
+    def __init__(self, message: str = "Cryptographic security verification failed.", status_code: int = 401) -> None:
+        super().__init__(message, status_code=status_code)
+
+
+class InvalidMediaUploadError(AeroSenseBaseException):
+    """Raised when uploaded media fails MIME or magic-byte signature validation."""
+
+    def __init__(self, message: str = "Unsupported or invalid image payload.") -> None:
+        super().__init__(message, status_code=415)
